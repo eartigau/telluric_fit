@@ -173,11 +173,12 @@ def process_single_hotstar(file: str, outname: str, waveref: np.ndarray,
         # Start with airmass as initial guess for all molecules
         fixed_exponents = [airmass, airmass, airmass, airmass]
         expo_optimal = np.zeros(4)
+        variance = tt.spectrum_variance(sp, tt.extracted_readnoise(hdr))
         for imolecule in range(4):
             fixed_exponents[imolecule] = None  # Free this molecule
             expo_result = tt.optimize_exponents(wave0, sp, airmass,
                                                 fixed_exponents=fixed_exponents,
-                                                blaze=blaze)
+                                                blaze=blaze, variance=variance)
             expo_optimal[imolecule] = expo_result[imolecule]
             # Fix this molecule to its optimized value before moving to next
             fixed_exponents[imolecule] = expo_optimal[imolecule]

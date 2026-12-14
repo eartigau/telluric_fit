@@ -201,7 +201,7 @@ This script processes all hot star spectra to determine the telluric transmissio
 
 4. **Exponent optimization**:
    - Uses airmass-dependent absorption model: τ = τ₀ × airmass^exponent
-   - Optimizes exponents by minimizing spectral gradient
+   - Optimizes exponents by minimizing the pixel-to-pixel gradient of the corrected spectrum, each difference divided by its own error (photon and readout noise, amplified by 1/transmission). Without the errors, the noise amplified in deep lines pulls the fit towards too little absorption
    - Each molecule's exponent fitted independently
 
 5. **Header updates**:

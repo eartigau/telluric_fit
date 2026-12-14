@@ -650,8 +650,12 @@ def process_single_file(file: str, config: Dict, spl, spl_dv,
     sky_tmp = tt.sky_pca_fast(wave=wave, spectrum=sp - sp_no_sky, sky_dict=sky_dict,
                               force_positive=True, doplot=tt.user_params()['doplot'])
 
+    # Noise of the spectrum, sky photons included
+    variance = tt.spectrum_variance(sp, tt.extracted_readnoise(hdr0))
+
     # Optimize exponents with sky-subtracted spectrum
-    expos = tt.optimize_exponents(wave, sp - sky_tmp, hdr['AIRMASS'], fixed_exponents=expos0, blaze=blaze)
+    expos = tt.optimize_exponents(wave, sp - sky_tmp, hdr['AIRMASS'], fixed_exponents=expos0,
+                                  blaze=blaze, variance=variance)
     abso = tt.construct_abso(wave, expos, all_abso=all_abso)
     abso[abso < tt.user_params()['knee']] = np.nan
 
@@ -688,7 +692,8 @@ def process_single_file(file: str, config: Dict, spl, spl_dv,
     # Final optimization of exponents
     with warnings.catch_warnings(record=True):
         expos = tt.optimize_exponents(wave, (sp - sky_recon_final) / template2,
-                                     hdr['AIRMASS'], fixed_exponents=expos0, blaze=blaze)
+                                     hdr['AIRMASS'], fixed_exponents=expos0, blaze=blaze,
+                                     variance=variance / template2**2)
 
     # Final absorption model with per-molecule masking
     # apply_final_mask=True sets pixels with weight < 0.5 to NaN

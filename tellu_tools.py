@@ -2410,18 +2410,57 @@ construct_abso.last_weights = None
 # Exponent Optimization
 # ============================================================================
 
+def spectrum_variance(sp: np.ndarray, readnoise: float = 0.0) -> np.ndarray:
+    """
+    Photon and readout variance of each pixel of an extracted spectrum.
+
+    The flux is smoothed over 3 pixels first: with the raw flux, a pixel that
+    fluctuates low would get a smaller error and more weight.
+
+    Parameters
+    ----------
+    sp : np.ndarray
+        Spectrum in photo-electrons (n_orders, n_pixels), before any sky
+        subtraction or division
+    readnoise : float
+        Readout noise of an extracted pixel [e-], see extracted_readnoise
+
+    Returns
+    -------
+    var : np.ndarray
+        Variance [e-^2], same shape
+    """
+    stack = np.full((3,) + sp.shape, np.nan)
+    stack[1] = sp
+    stack[0, :, 1:] = sp[:, :-1]
+    stack[2, :, :-1] = sp[:, 1:]
+    valid = np.isfinite(stack)
+    with np.errstate(invalid='ignore', divide='ignore'):
+        smooth = np.sum(np.where(valid, stack, 0.0), axis=0) / np.sum(valid, axis=0)
+        # 1 e- floor, for a spectrum given without readout noise
+        return np.clip(np.clip(smooth, 0.0, None) + readnoise**2, 1.0, None)
+
+
+def extracted_readnoise(hdr: fits.Header) -> float:
+    """Readout noise of an extracted pixel [e-], from the EFFRON of the frame."""
+    config = EXPONENT_OPT_CONFIG
+    return config['effron_to_extracted'] * float(hdr.get('EFFRON', config['effron_default']))
+
+
 def optimize_exponents(wave: np.ndarray,
                       sp: np.ndarray,
                       airmass: float,
                       fixed_exponents: Optional[List] = None,
                       guess: Optional[List] = None,
                       blaze: Optional[np.ndarray] = None,
-                      instrument: str = DEFAULT_INSTRUMENT) -> List[float]:
+                      instrument: str = DEFAULT_INSTRUMENT,
+                      variance: Optional[np.ndarray] = None) -> List[float]:
     """
     Optimize atmospheric absorption exponents.
 
-    Finds the best-fit exponents by minimizing the gradient of the
-    telluric-corrected spectrum (weighted by per-molecule depth thresholds).
+    Finds the best-fit exponents by minimizing the pixel-to-pixel gradient of
+    the telluric-corrected spectrum, each difference in units of its own error
+    (weighted by per-molecule depth thresholds).
 
     Parameters
     ----------
@@ -2441,6 +2480,9 @@ def optimize_exponents(wave: np.ndarray,
         low-flux regions where normalized blaze < 0.3
     instrument : str
         Instrument name
+    variance : np.ndarray, optional
+        Variance of sp (same shape), from spectrum_variance. If None, sp is
+        taken as photo-electrons with photon noise only.
 
     Returns
     -------
@@ -2449,18 +2491,21 @@ def optimize_exponents(wave: np.ndarray,
 
     Notes
     -----
-    The optimization minimizes:
-        σ(∇(sp/T) * w * T)
+    With c = sp/T the corrected spectrum and s = sqrt(variance)/T its error,
+    the optimization minimizes the weighted scatter of
+        (c[i+1] - c[i]) / sqrt(s[i+1]**2 + s[i]**2)
 
-    where:
-    - T is transmission
-    - w is per-molecule weighting from telluric_config.yaml (smooth weights
-      based on depth_max, depth_saturated, reject_saturated thresholds)
-    - ∇ is spatial gradient
+    Dividing by T amplifies the noise in the lines, so without the
+    denominator the scatter grows with the exponents whether or not the lines
+    are well removed, and the fit stops at too little absorption. With it, the
+    noise term is a constant. The stellar lines also cancel out, as they
+    scale with 1/T like the noise.
 
-    The smooth weights prevent convergence oscillations that would occur
-    with hard binary masking. The gradient should be flat if the telluric
-    correction is perfect.
+    The line weights come from telluric_config.yaml (depth_max,
+    depth_saturated, reject_saturated) and are held fixed during a
+    minimization, so that the trial exponents cannot move pixels in and out
+    of the fit. They are then updated and the fit repeated until the exponents
+    settle.
     
     Also applies:
     - Blaze weighting: normalized blaze per order, set to 0 where < 0.3
@@ -2485,9 +2530,8 @@ def optimize_exponents(wave: np.ndarray,
     wave_fit = params['wave_fit']
     wave_mask_inv = ~((wave >= wave_fit[0]) & (wave <= wave_fit[1]))
 
-    # Pre-compute pixel-to-pixel RMS (vectorized)
-    pix2pixrms = np.nanmedian(np.abs(np.diff(sp, axis=1)), axis=1)
-    pix2pixrms_30 = 30.0 * pix2pixrms[:, np.newaxis]
+    if variance is None:
+        variance = spectrum_variance(sp)
 
     # Compute blaze weights: normalize each order by 90th percentile, zero where < 0.3
     if blaze is not None:
@@ -2515,6 +2559,38 @@ def optimize_exponents(wave: np.ndarray,
     # Cache for objective function to avoid double computation in callback
     _obj_cache = {'last_x': None, 'last_val': None, 'last_expos': None}
 
+    # Transmission of the molecules that are not fitted, computed once
+    trans_fixed = np.ones_like(wave)
+    if is_precomputed_ready():
+        for i, molecule in enumerate(MOLECULES):
+            if i not in var_indices:
+                trans_fixed *= get_interpolated_absorption(molecule, expos_input[i], wave)[0]
+
+    def trial_transmission(expos):
+        """Transmission for trial exponents; only the fitted molecules are recomputed."""
+        if not is_precomputed_ready():
+            return construct_abso(wave, expos=expos, all_abso=all_abso, instrument=instrument)
+        trans = trans_fixed.copy()
+        for i in var_indices:
+            trans *= get_interpolated_absorption(MOLECULES[i], expos[i], wave)[0]
+        return trans
+
+    # Line weights of each pixel pair, fixed during a minimization
+    _fixed = {'weights': None, 'valid': None}
+
+    def update_line_weights(variable_expos):
+        """Line weights for the given exponents; a pair takes the lower of its two pixels."""
+        expos = list(expos_input)
+        for j, i in enumerate(var_indices):
+            expos[i] = variable_expos[j]
+        construct_abso(wave, expos=expos, all_abso=all_abso, instrument=instrument)
+        weights = construct_abso.last_weights
+        _fixed['valid'] = np.minimum(weights[:, 1:], weights[:, :-1]) > 0.5
+        if blaze_weights is not None:
+            weights = weights * blaze_weights
+        _fixed['weights'] = np.minimum(weights[:, 1:], weights[:, :-1])
+        _obj_cache['last_x'] = None
+
     def optimize_expo(variable_expos):
         """Objective function to minimize."""
         # Check cache first (callback often calls with same x as optimizer just evaluated)
@@ -2530,30 +2606,25 @@ def optimize_exponents(wave: np.ndarray,
             for j, i in enumerate(var_indices):
                 expos[i] = variable_expos[j]
 
-        # Compute transmission model (also updates construct_abso.last_weights)
-        trans2 = construct_abso(wave, expos=expos, all_abso=all_abso,
-                               instrument=instrument)
-        mol_weights = construct_abso.last_weights
+        # Compute transmission model
+        trans2 = trial_transmission(expos)
 
-        # Corrected spectrum
+        # Corrected spectrum and its variance
         corr = sp / trans2
         corr[wave_mask_inv] = np.nan
+        corr_var = variance / trans2**2
 
-        # Compute gradient
-        grad = np.gradient(corr, axis=1)
-        
-        # Build combined weights with blaze and outlier rejection
-        combined_weights = mol_weights.copy()
-        
-        # Apply blaze weights (zero where blaze < 0.3 of 90th percentile)
-        if blaze_weights is not None:
-            combined_weights *= blaze_weights
+        # Pixel-to-pixel difference, in units of its own error
+        grad = np.diff(corr, axis=1) / np.sqrt(corr_var[:, 1:] + corr_var[:, :-1])
+
+        # Fixed line and blaze weights, then outlier rejection
+        combined_weights = _fixed['weights'].copy()
         
         # Per-order outlier rejection using sigma clipping with sigmoid falloff
         # Compute 1-sigma from 16th-84th percentile of non-masked gradient values
         for iord in range(wave.shape[0]):
-            # Get non-masked values (mol_weights > 0.5)
-            valid_mask = mol_weights[iord] > 0.5
+            # Get non-masked values (line weights > 0.5)
+            valid_mask = _fixed['valid'][iord]
             if np.sum(valid_mask) < 10:
                 # Not enough valid points, zero this order
                 combined_weights[iord] = 0.0
@@ -2656,21 +2727,33 @@ def optimize_exponents(wave: np.ndarray,
         bounds = [bounds_full[i] for i in var_indices]
 
     # Print initial state
-    initial_obj = optimize_expo(x0)
+    with np.errstate(invalid='ignore', divide='ignore'):
+        update_line_weights(x0)
+        initial_obj = optimize_expo(x0)
     expo_str = ', '.join([f'{molecules_names[var_indices[j]]}={x0[j]:.4f}'
                           for j in range(len(var_indices))])
     tprint(f'    Initial: obj={initial_obj:.4e} | {expo_str}', color='blue')
 
-    # Optimize with progress callback
-    with np.errstate(invalid='ignore'):
-        result = minimize(
-            optimize_expo,
-            x0=x0,
-            bounds=bounds,
-            method=config['method'],
-            tol=config['tolerance'],
-            callback=progress_callback
-        )
+    # Optimize with progress callback, then update the line weights and repeat
+    # until the exponents settle
+    with np.errstate(invalid='ignore', divide='ignore'):
+        x_start = np.array(x0, dtype=float)
+        for _ in range(config['weight_rounds']):
+            result = minimize(
+                optimize_expo,
+                x0=x_start,
+                bounds=bounds,
+                method=config['method'],
+                tol=config['tolerance'],
+                callback=progress_callback
+            )
+            settled = np.all(np.abs(result.x - x_start) <=
+                             config['weight_tolerance'] * np.abs(x_start))
+            x_start = result.x
+            if settled:
+                break
+            update_line_weights(x_start)
+            last_obj[0] = None
 
     # Print final result (newline first to clear the progress line)
     print()  # Move to new line after progress updates

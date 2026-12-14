@@ -226,6 +226,13 @@ EXPONENT_OPT_CONFIG = {
     'knee_factor': 0.5,              # Factor for relevant absorption threshold
     'max_absorption': 0.95,          # Maximum transmission considered
     'outlier_threshold': 30.0,       # Sigma threshold for outlier rejection
+    'weight_rounds': 6,              # Max. fits with updated line weights
+    'weight_tolerance': 0.005,       # Stop when exponents move by less than 0.5%
+    # Readout noise of an extracted pixel over EFFRON (header, per detector
+    # pixel): 5.0, measured in saturated water lines of 40 NIRPS HE hot-star
+    # frames of 11 to 150 s (16-84% range 4.5-5.1). Not measured on SPIRou.
+    'effron_to_extracted': 5.0,
+    'effron_default': 12.0,          # e-, if EFFRON is not in the header
 }
 
 
