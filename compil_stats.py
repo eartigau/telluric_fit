@@ -41,7 +41,7 @@ from matplotlib.ticker import FuncFormatter
 from astropy.table import Table
 from scipy.optimize import curve_fit
 from scipy.special import erf
-from tellu_tools import construct_abso, optimize_exponents, hotstar, sky_pca_fast, load_telluric_config
+from tellu_tools import construct_abso, optimize_exponents, hotstar, sky_pca_fast, load_telluric_config, get_header_transm
 from tellu_tools_config import tprint, get_user_params
 # from aperocore import math as mp  # removed: replaced by local robust_nanstd below
 from tqdm import tqdm
@@ -385,6 +385,14 @@ for key in keys:
         tbl[key] = tbl[key].astype(float)
     except (ValueError, TypeError):
         pass
+
+# CO2 and CH4 abundances, recomputed from the exponents: trans_*.fits files
+# written before 2026-12-14 have CO2_VMR computed from the CH4 exponent and
+# CH4_VMR from the CO2 exponent. EXPO_CO2 and EXPO_CH4 are right in all files.
+hdr_tapas = get_header_transm(instrument)
+norm_airmass = tbl['AIRMASS'] * tbl['PRESSURE'] / tbl['NORMPRES']
+tbl['CO2_VMR'] = tbl['EXPO_CO2'] * hdr_tapas['VMR_CO2'] / norm_airmass
+tbl['CH4_VMR'] = tbl['EXPO_CH4'] * hdr_tapas['VMR_CH4'] / norm_airmass
 
 
 # =============================================================================
@@ -1062,17 +1070,17 @@ if enabled:
 
 mean_expos = [
     np.nanmedian(tbl['EXPO_H2O'] / tbl['AIRMASS']),  # H2O: highly variable
-    np.nanmedian(tbl['EXPO_CO2'] / tbl['AIRMASS']),  # CO2: ~420 ppm
     np.nanmedian(tbl['EXPO_CH4'] / tbl['AIRMASS']),  # CH4: ~1.9 ppm
+    np.nanmedian(tbl['EXPO_CO2'] / tbl['AIRMASS']),  # CO2: ~420 ppm
     np.nanmedian(tbl['EXPO_O2'] / tbl['AIRMASS'])    # O2: 20.95%
 ]
 tprint('Mean exponents at zenith:', color='green')
-tprint(f'H2O: {mean_expos[0]:.3f}, CO2: {mean_expos[1]:.3f}, CH4: {mean_expos[2]:.3f}, O2: {mean_expos[3]:.3f}', color='blue')
+tprint(f'H2O: {mean_expos[0]:.3f}, CH4: {mean_expos[1]:.3f}, CO2: {mean_expos[2]:.3f}, O2: {mean_expos[3]:.3f}', color='blue')
 
 hdr = fits.getheader(files[0])
 
 # Construct absorption spectra for each molecule at mean exponent levels
-# all_abso shape: (4, n_orders, n_pixels) for H2O, CO2, CH4, O2
+# all_abso shape: (4, n_orders, n_pixels) for H2O, CH4, CO2, O2
 all_abso = construct_abso(waveref, mean_expos, all_abso=None)
 mean_abso = np.prod(all_abso, axis=0)  # Combined transmission (product of all molecules)
 
@@ -1084,7 +1092,7 @@ ceil_abso = np.ones_like(all_abso[0]) * 0.95
 all_abso = np.concatenate([all_abso, ceil_abso[None, :, :]], axis=0)
 
 # Identify the dominant (minimum transmission = strongest) absorber at each wavelength
-# This creates a map: 0=H2O, 1=CO2, 2=CH4, 3=O2, 4=none
+# This creates a map: 0=H2O, 1=CH4, 2=CO2, 3=O2, 4=none
 main_absorber = np.argmin(all_abso, axis=0)
 
 # Save main absorber map for telluric correction wavelength selection

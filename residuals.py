@@ -188,7 +188,7 @@ def _process_single_order(args):
     # Separate pixels by absorber type
     h2o_mask = (main_abso_order == 0) | (main_abso_order == 4)
     o2_mask = np.isin(main_abso_order, [1, 2, 3])
-    morning = np.array(tbl['SUNSETD'] < 5.0)
+    morning = np.array(tbl['SUNSETD'] > 5.0)  # hours since sunset, as in compil_stats.py
     
     # --- Robust per-pixel linear fit for H2O/None pixels ---
     h2o_pix = valid_pix & h2o_mask

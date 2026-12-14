@@ -453,10 +453,11 @@ def save_corrected_spectrum(t_name: str, t_outname: str, sp_corr: np.ndarray,
     pressure0 = hdr['NORMPRES']
     airmass = hdr['AIRMASS']
 
-    # Convert exponents to physical units (zenith, normalized pressure)
+    # Convert exponents to physical units (zenith, normalized pressure).
+    # Exponents are in the order H2O, CH4, CO2, O2.
     h2ocv = expos[0] * hdr['H2OCV'] / (airmass * pressure / pressure0)
-    co2_vmr = expos[1] * hdr['VMR_CO2'] / (airmass * pressure / pressure0)
-    ch4_vmr = expos[2] * hdr['VMR_CH4'] / (airmass * pressure / pressure0)
+    co2_vmr = expos[2] * hdr['VMR_CO2'] / (airmass * pressure / pressure0)
+    ch4_vmr = expos[1] * hdr['VMR_CH4'] / (airmass * pressure / pressure0)
     o2_frac = expos[3] / (airmass * pressure / pressure0)
 
     # Update header with derived quantities

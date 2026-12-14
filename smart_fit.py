@@ -192,10 +192,10 @@ def process_single_hotstar(file: str, outname: str, waveref: np.ndarray,
         trans2 = tt.construct_abso(wave0, expos=expo_optimal, all_abso=all_abso)
         combined_weights = tt.construct_abso.last_weights
 
-        # Compute derived atmospheric parameters
+        # Compute derived atmospheric parameters (exponents follow MOLECULES: H2O, CH4, CO2, O2)
         h2ocv = expo_optimal[0] * hdr['H2OCV'] / (hdr['AIRMASS'] * pressure / pressure0)
-        co2_vmr = expo_optimal[1] * hdr['VMR_CO2'] / (hdr['AIRMASS'] * pressure / pressure0)
-        ch4_vmr = expo_optimal[2] * hdr['VMR_CH4'] / (hdr['AIRMASS'] * pressure / pressure0)
+        co2_vmr = expo_optimal[2] * hdr['VMR_CO2'] / (hdr['AIRMASS'] * pressure / pressure0)
+        ch4_vmr = expo_optimal[1] * hdr['VMR_CH4'] / (hdr['AIRMASS'] * pressure / pressure0)
         o2_frac = expo_optimal[3] / (hdr['AIRMASS'] * pressure / pressure0)
 
         # Update header
