@@ -1157,6 +1157,36 @@ def get_velo(wave: np.ndarray,
 # Header Management
 # ============================================================================
 
+def slinky_wave_path(wavefile: str, instrument: str, root: str = '.') -> Optional[str]:
+    """
+    Path of the slinky-corrected version of a nightly wavelength solution.
+
+    slinky_tools.refine_wavesol writes the correction of ``<name>.fits`` in
+    ``calib_{instrument}_patched/<name>_slinky.fits``.
+
+    Parameters
+    ----------
+    wavefile : str
+        Name of the original solution (WAVEFILE key of the spectrum)
+    instrument : str
+        Instrument name ('NIRPS' or 'SPIROU')
+    root : str
+        Folder that holds calib_{instrument}_patched
+
+    Returns
+    -------
+    path : str or None
+        None, with a warning, when that night has no corrected solution
+    """
+    path = os.path.join(root, f'calib_{instrument}_patched',
+                        wavefile.replace('.fits', '_slinky.fits'))
+    if os.path.exists(path):
+        return path
+    tprint(f'  WARNING: no slinky solution for {wavefile}, using the original one',
+           color='orange')
+    return None
+
+
 def update_header(hdr: fits.Header, instrument: str = 'NIRPS') -> fits.Header:
     """
     Update FITS header with computed atmospheric and observational parameters.

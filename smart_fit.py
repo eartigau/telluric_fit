@@ -144,9 +144,9 @@ def process_single_hotstar(file: str, outname: str, waveref: np.ndarray,
         wavefile = hdr['WAVEFILE']
 
         # Prefer slinky-patched wavesol if available, fall back to original
-        wave_path_patched = f'calib_{instrument}_patched/{wavefile}'
+        wave_path_patched = tt.slinky_wave_path(wavefile, instrument)
         wave_path = f'calib_{instrument}/{wavefile}'
-        if os.path.exists(wave_path_patched):
+        if wave_path_patched is not None:
             wave_path = wave_path_patched
         elif not os.path.exists(wave_path):
             if instrument == 'NIRPS':

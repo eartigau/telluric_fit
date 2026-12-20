@@ -31,6 +31,7 @@ tprint("  - scipy loaded")
 # from aperocore import math as mp  # removed: using local functions from tellu_tools
 # tprint("  - aperocore.math loaded")
 import os
+import re
 # from aperocore.science import wavecore  # removed: using local wave_to_wave from tellu_tools
 # tprint("  - aperocore.science.wavecore loaded")
 import shutil
@@ -494,6 +495,18 @@ def save_corrected_spectrum(t_name: str, t_outname: str, sp_corr: np.ndarray,
                 hdul[wave_ext_name].data = wave
                 break
 
+        # With a slinky solution, the headers must not describe the original one
+        # any more: LBL reads the WAVEnnnn coefficients before the extension.
+        slinky_name = hdr['WAVEFILE']
+        if slinky_name.endswith('_slinky.fits'):
+            original_name = slinky_name.replace('_slinky.fits', '.fits')
+            for hdu in hdul:
+                for key in [k for k in hdu.header if re.fullmatch(r'WAVE\d{4}', k)]:
+                    del hdu.header[key]
+                for key in ('WAVEFILE', 'CDBWAVE'):
+                    if hdu.header.get(key) == original_name:
+                        hdu.header[key] = slinky_name
+
         hdul.flush()
 
 
@@ -594,9 +607,12 @@ def process_single_file(file: str, config: Dict, spl, spl_dv,
     sp = fits.getdata(file)
     wavefile = hdr['WAVEFILE']
     # Prefer slinky-patched wavesol if available, fall back to original
-    wave_path_patched = os.path.join(project_path, f'calib_{instrument}_patched/{wavefile}')
+    wave_path_patched = tt.slinky_wave_path(wavefile, instrument, root=project_path)
     wave_path_orig = os.path.join(project_path, f'calib_{instrument}/{wavefile}')
-    wave = fits.getdata(wave_path_patched if os.path.exists(wave_path_patched) else wave_path_orig)
+    wave = fits.getdata(wave_path_patched or wave_path_orig)
+    if wave_path_patched is not None:
+        # save_corrected_spectrum writes this header with the corrected WaveA
+        hdr['WAVEFILE'] = os.path.basename(wave_path_patched)
 
     # Load residual correction maps
     residual_intercept, residual_slope, residual_rms, residual_rms_envelope = initialize_residuals(
