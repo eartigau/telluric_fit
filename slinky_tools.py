@@ -266,8 +266,14 @@ def sigma(v):
 
 
 def search_fits_with_mjd(search_string, mjdkey='MJDMID'):
-    """Glob *search_string*, return files sorted by MJD."""
-    files = glob.glob(search_string)
+    """Glob *search_string*, return the nightly files sorted by MJD.
+
+    The reference line lists (``*_waveref_hclines_*``, ``*_waveref_fplines_*``)
+    match the same patterns but are not nights: their table is in another
+    extension (``WAVE_HCLIST_REF``, ``WAVE_FPLIST_REF``), so they are left out.
+    """
+    files = [f for f in glob.glob(search_string)
+             if 'waveref' not in os.path.basename(f)]
     if not files:
         return np.array([]), np.array([])
     tprint(f'    Lecture des entêtes MJD : {len(files)} fichiers ({os.path.basename(search_string)})...', color='green')
@@ -298,11 +304,6 @@ def search_fits_with_mjd(search_string, mjdkey='MJDMID'):
     mjds = mjds[valid]
     order = np.argsort(mjds)
     return files[order], mjds[order]
-
-
-def mjd_to_matplotlib_date(mjd):
-    """Convert MJD to matplotlib date (days since 1858-11-17 shifted)."""
-    return mjd - 40587.50
 
 
 # ============================================================================
@@ -575,14 +576,9 @@ def refine_wavesol(params):
     all_pedestals = np.zeros_like(all_slopes)
     all_errpedestals = np.zeros_like(all_slopes)
 
-    fig, ax = plt.subplots(ncols=1, nrows=2, sharex=True)
-    ax[0].plot_date([np.nan], [np.nan])
-    ax[1].plot_date([np.nan], [np.nan])
-
     for ifile, file in enumerate(files_hc):
         file_hc_updated = file.replace('.fits', '_slinky.fits')
         tbl2 = Table.read(file_hc_updated, 'WAVE_HCLIST')
-        h = fits.getheader(file_hc_updated)
 
         # dcavity[i] = velocity offset (m/s) of line i in this night
         # vs the all-epochs reference cavity
@@ -604,23 +600,23 @@ def refine_wavesol(params):
         tprint(f'  HC {ifile+1}/{len(files_hc)} zp {fit[1]:5.2f}+-{sig_fit[1]:5.2f} m/s, '
                f'slope {fit[0]:5.2f}+-{sig_fit[0]:5.2f} m/s/um', color='green')
 
-        if doplot:
-            ax[0].errorbar(mjd_to_matplotlib_date(h['MJDMID']), fit[1], yerr=sig_fit[1], fmt='.g')
-            ax[1].errorbar(mjd_to_matplotlib_date(h['MJDMID']), fit[0], yerr=sig_fit[0], fmt='.g')
-
         all_slopes[ifile] = fit[0]
         all_errslopes[ifile] = sig_fit[0]
         all_pedestals[ifile] = fit[1]
         all_errpedestals[ifile] = sig_fit[1]
 
+    # Drawn whatever doplot is: doplot only chooses between showing and saving
+    fig, ax = plt.subplots(ncols=1, nrows=2, sharex=True)
+    ax[0].errorbar(mjds_hc, all_pedestals, yerr=all_errpedestals, fmt='.g')
+    ax[1].errorbar(mjds_hc, all_slopes, yerr=all_errslopes, fmt='.g')
     ax[0].grid(color='grey', linestyle='--', linewidth=0.5)
     ax[1].grid(color='grey', linestyle='--', linewidth=0.5)
     ax[0].set(ylabel='Zero-point [m/s]')
-    ax[1].set(ylabel='Slope [m/s/µm]', xlabel='Date')
+    ax[1].set(ylabel='Slope [m/s/µm]', xlabel='MJD')
     if doplot:
         plt.show()
     else:
-        plt.savefig(f'{plot_folder}/wavesol_{instrument}.png')
+        plt.savefig(f'{plot_folder}/wavesol_{instrument}.pdf')
         plt.close()
 
     tprint(f'  Consecutive pedestal sigma: '
@@ -646,10 +642,11 @@ def refine_wavesol(params):
     # Output: <wavefile>_slinky.fits in patched_dir, with provenance keys
     # SLINKY, ZPCAV, ZPCAVER, SLPCAV, SLPCAVER in the primary header.
     tprint(f'[SLINKY] Étape 4/4 : correction de {len(files_fp)} solutions FP...', color='cyan')
-    recovered_pedestal = np.zeros(len(files_fp), dtype=float)
-    recovered_slope = np.zeros_like(recovered_pedestal)
-    recovered_errslope = np.zeros_like(recovered_pedestal)
-    recovered_errpedestal = np.zeros_like(recovered_pedestal)
+    # NaN, not 0, for the nights skipped because already patched
+    recovered_pedestal = np.full(len(files_fp), np.nan)
+    recovered_slope = np.full_like(recovered_pedestal, np.nan)
+    recovered_errslope = np.full_like(recovered_pedestal, np.nan)
+    recovered_errpedestal = np.full_like(recovered_pedestal, np.nan)
 
     for i_fp in range(len(files_fp)):
         tprint(f'  Patching FP wavesol {i_fp+1}/{len(files_fp)}', color='green')
@@ -767,13 +764,11 @@ def refine_wavesol(params):
             v = np.array(tbl_hc['WAVE_REF'][g] / spl_ord(tbl_hc['PIXEL_MEAS'][g]) - 1) * c
             dv_hc.append(v)
             wave_hc_list.append(tbl_hc['WAVE_REF'][g])
-            if doplot:
-                ax2[0].plot(tbl_hc['WAVE_REF'][g], v, 'o', alpha=0.1)
+            ax2[0].plot(tbl_hc['WAVE_REF'][g], v, 'o', alpha=0.1, rasterized=True)
 
             g2 = tbl_fp['ORDER'] == iord
             v2 = np.array(tbl_fp['WAVE_REF'][g2] / spl_ord(tbl_fp['PIXEL_MEAS'][g2]) - 1) * c
-            if doplot:
-                ax2[1].plot(tbl_fp['WAVE_REF'][g2], v2, 'o', alpha=0.1)
+            ax2[1].plot(tbl_fp['WAVE_REF'][g2], v2, 'o', alpha=0.1, rasterized=True)
             dv_fp.append(v2)
 
         dv_hc_plot = np.concatenate(dv_hc)
@@ -817,7 +812,7 @@ def refine_wavesol(params):
         if doplot:
             plt.show()
         else:
-            plt.savefig(f'{plot_folder}/fp_hc_{instrument}_{i_fp}.png')
+            plt.savefig(f'{plot_folder}/fp_hc_{instrument}_{i_fp}.pdf')
             plt.close()
 
         dv_hc_final = np.array((hc_meas / tbl_hc['WAVE_REF'] - 1) * c)
@@ -847,8 +842,8 @@ def refine_wavesol(params):
         tprint(f'    Wrote {patched_wavefile}', color='green')
 
     # Summary plot
-    tprint(f'  Overall RMS:  pedestal {np.std(recovered_pedestal):.3f} m/s, '
-           f'slope {np.std(recovered_slope):.3f} m/s/um', color='green')
+    tprint(f'  Overall RMS:  pedestal {np.nanstd(recovered_pedestal):.3f} m/s, '
+           f'slope {np.nanstd(recovered_slope):.3f} m/s/um', color='green')
 
     fig3, ax3 = plt.subplots(nrows=2, ncols=1, sharex=True)
     ax3[0].errorbar(mjds_fp, recovered_pedestal, yerr=recovered_errpedestal, fmt='g.')
@@ -858,7 +853,7 @@ def refine_wavesol(params):
     if doplot:
         plt.show()
     else:
-        plt.savefig(f'{plot_folder}/wavesol_{instrument}_patched.png')
+        plt.savefig(f'{plot_folder}/wavesol_{instrument}_patched.pdf')
         plt.close()
 
 
